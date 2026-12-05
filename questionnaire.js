@@ -111,8 +111,81 @@
   const optionsEl = document.getElementById("options");
   const nextBtn = document.getElementById("next-btn");
   const backBtn = document.getElementById("back-btn");
-  const recapEl = document.getElementById("recap-list");
+  const drainList = document.getElementById("drain-list");
+  const drainHours = document.getElementById("drain-hours");
+  const drainCost = document.getElementById("drain-cost");
   const waLink = document.getElementById("wa-send");
+  const emailLink = document.getElementById("email-send");
+
+  /* GoatCounter site code lives only on the script tag's data-goatcounter attribute. */
+  function goatcounterEndpoint() {
+    var el = document.querySelector("script[data-goatcounter]");
+    return (el && el.getAttribute("data-goatcounter")) || "";
+  }
+
+  var trackQueue = [];
+  function flushGoatQueue() {
+    if (!trackQueue.length) return;
+    if (!(window.goatcounter && typeof window.goatcounter.count === "function")) return;
+    var items = trackQueue.splice(0, trackQueue.length);
+    items.forEach(function (payload) {
+      try { window.goatcounter.count(payload); } catch (err) {}
+    });
+  }
+
+  function trackEvent(path, title) {
+    var payload = {
+      path: String(path),
+      title: String(title || path),
+      event: true
+    };
+    try {
+      goatcounterEndpoint();
+      if (window.goatcounter && typeof window.goatcounter.count === "function") {
+        window.goatcounter.count(payload);
+        return;
+      }
+    } catch (err) {}
+    trackQueue.push(payload);
+  }
+
+  var flushTries = 0;
+  var flushTimer = setInterval(function () {
+    flushTries += 1;
+    flushGoatQueue();
+    if (flushTries >= 20) clearInterval(flushTimer);
+  }, 250);
+
+  function slugifyOption(label) {
+    return String(label)
+      .toLowerCase()
+      .replace(/['’]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+
+  function isTypedOtherValue(question, option) {
+    if (option === OTHER) return true;
+    if (question && question.fromQ2 && option === otherValue("q2")) return true;
+    return false;
+  }
+
+  function optionEventPath(question, option) {
+    if (isTypedOtherValue(question, option)) return question.id + "/other";
+    return question.id + "/" + slugifyOption(option);
+  }
+
+  function trackCommittedAnswers(question) {
+    if (!question) return;
+    var selected;
+    if (question.multi) selected = (answers[question.id] || []).slice();
+    else if (answers[question.id] != null) selected = [answers[question.id]];
+    else return;
+    selected.forEach(function (option) {
+      var path = optionEventPath(question, option);
+      trackEvent(path, path);
+    });
+  }
 
   function showSite() {
     if (advanceTimer) {
@@ -366,29 +439,64 @@
     return value || "—";
   }
 
-  function renderResult() {
-    intro.hidden = true;
-    stepEl.hidden = true;
-    resultEl.hidden = false;
+  const Q1_SCORE = {
+    "Rarely": 0,
+    "Sometimes": 1,
+    "Most days": 2,
+    "Every day": 3
+  };
 
-    recapEl.innerHTML = "";
-    QUESTIONS.forEach(function (question, i) {
-      const row = document.createElement("div");
-      row.className = "recap-row";
-      const dt = document.createElement("dt");
-      dt.textContent = RECAP_LABELS[i];
-      const dd = document.createElement("dd");
-      dd.textContent = answerValue(question.id);
-      row.appendChild(dt);
-      row.appendChild(dd);
-      recapEl.appendChild(row);
-    });
+  const Q4_SCORE = {
+    "Under 5": 0,
+    "5 to 10": 1,
+    "10 to 20": 2,
+    "More than 20": 3,
+    "I'd rather not count": 1
+  };
 
-    waLink.href = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(whatsAppText());
-    resultEl.querySelector("h2").focus({ preventScroll: true });
+  function overallDrainScore() {
+    const q1 = Object.prototype.hasOwnProperty.call(Q1_SCORE, answerValue("q1")) ? Q1_SCORE[answerValue("q1")] : 0;
+    const q4 = Object.prototype.hasOwnProperty.call(Q4_SCORE, answerValue("q4")) ? Q4_SCORE[answerValue("q4")] : 0;
+    const cost = answerValue("q5");
+    const q5 = cost && cost !== "—" ? 1 : 0;
+    return { q1: q1, q4: q4, q5: q5, total: q1 + q4 + q5 };
   }
 
-  function whatsAppText() {
+  function ratingFromScore(score) {
+    if (score >= 6) return "High";
+    if (score >= 3) return "Medium";
+    return "Low";
+  }
+
+  function handoffTasks() {
+    const value = answers.q3;
+    if (!Array.isArray(value)) return [];
+    return value
+      .map(function (item) {
+        if (item === OTHER) return otherValue("q3") || otherValue("q2");
+        return item;
+      })
+      .filter(Boolean);
+  }
+
+  function drainItems() {
+    const overall = overallDrainScore();
+    const recurring = q2SelectionsForNext();
+    return handoffTasks().map(function (task) {
+      var score = overall.total;
+      var alsoRecurring = recurring.indexOf(task) !== -1;
+      if (alsoRecurring) score += 1;
+      return {
+        task: task,
+        rating: ratingFromScore(score),
+        score: score,
+        alsoRecurring: alsoRecurring
+      };
+    });
+  }
+
+  function shareText() {
+    const items = drainItems();
     const lines = [
       "Hello Stackline & Co., here are my check answers:",
       "",
@@ -399,15 +507,74 @@
       "5. What it has already cost: " + answerValue("q5"),
       "6. Who ends up doing it: " + answerValue("q6"),
       "7. Biggest worry: " + answerValue("q7"),
-      "8. How soon: " + answerValue("q8")
+      "8. How soon: " + answerValue("q8"),
+      "",
+      "Where I'm losing time and money:"
     ];
+    if (items.length) {
+      items.forEach(function (item) {
+        lines.push("- " + item.task + ": " + item.rating);
+      });
+    } else {
+      lines.push("- No tasks were selected to hand off.");
+    }
+    lines.push("Hours a week: " + answerValue("q4"));
+    lines.push("Already cost you: " + answerValue("q5"));
+    lines.push("Ratings are an estimate based on my answers.");
     return lines.join("\n");
+  }
+
+  function renderResult() {
+    intro.hidden = true;
+    stepEl.hidden = true;
+    resultEl.hidden = false;
+
+    const items = drainItems();
+    drainList.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("li");
+      empty.className = "drain-empty";
+      empty.textContent = "No tasks were selected to hand off.";
+      drainList.appendChild(empty);
+    } else {
+      items.forEach(function (item) {
+        const li = document.createElement("li");
+        li.className = "drain-item";
+        const name = document.createElement("p");
+        name.className = "drain-task";
+        name.textContent = item.task;
+        const badge = document.createElement("span");
+        badge.className = "drain-badge is-" + item.rating.toLowerCase();
+        badge.textContent = item.rating;
+        li.appendChild(name);
+        li.appendChild(badge);
+        drainList.appendChild(li);
+      });
+    }
+
+    drainHours.textContent = "Hours a week: " + answerValue("q4");
+    drainCost.textContent = "Already cost you: " + answerValue("q5");
+
+    const message = shareText();
+    waLink.href = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(message);
+    emailLink.href = "mailto:stacklineandco@gmail.com?subject=" + encodeURIComponent("Business check answers") + "&body=" + encodeURIComponent(message);
+
+    trackEvent("check-complete", "check-complete");
+    items.forEach(function (item) {
+      var ratingPath = "rating/" + item.rating.toLowerCase();
+      trackEvent(ratingPath, ratingPath);
+    });
+
+    resultEl.querySelector("h2").focus({ preventScroll: true });
   }
 
   function goTo(index) {
     if (advanceTimer) {
       clearTimeout(advanceTimer);
       advanceTimer = null;
+    }
+    if (stepIndex >= 0 && stepIndex < QUESTIONS.length && index > stepIndex) {
+      trackCommittedAnswers(QUESTIONS[stepIndex]);
     }
     stepIndex = index;
     window.scrollTo(0, 0);
@@ -417,14 +584,25 @@
   }
 
   document.getElementById("start-btn").addEventListener("click", function () {
+    trackEvent("check-start", "check-start");
     goTo(0);
   });
 
   document.querySelectorAll("[data-skip]").forEach(function (el) {
     el.addEventListener("click", function (e) {
       e.preventDefault();
+      if (el.classList.contains("skip-link-inline")) trackEvent("skip-to-website", "skip-to-website");
+      else trackEvent("see-how-we-help", "see-how-we-help");
       showSite();
     });
+  });
+
+  waLink.addEventListener("click", function () {
+    trackEvent("whatsapp-tap", "whatsapp-tap");
+  });
+
+  emailLink.addEventListener("click", function () {
+    trackEvent("email-tap", "email-tap");
   });
 
   backBtn.addEventListener("click", function () {
@@ -459,6 +637,13 @@
     optionsFor: optionsFor,
     QUESTIONS: QUESTIONS,
     OTHER: OTHER,
+    drainItems: drainItems,
+    shareText: shareText,
+    ratingFromScore: ratingFromScore,
+    overallDrainScore: overallDrainScore,
+    optionEventPath: optionEventPath,
+    trackEvent: trackEvent,
+    goatcounterEndpoint: goatcounterEndpoint,
     fill: function (data) {
       Object.keys(data).forEach(function (key) {
         if (key === "otherText") {
