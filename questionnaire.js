@@ -116,6 +116,9 @@
   const drainCost = document.getElementById("drain-cost");
   const waLink = document.getElementById("wa-send");
   const emailLink = document.getElementById("email-send");
+  const EMAIL_ADDRESS = "stacklineandco@gmail.com";
+  const MAILTO_BODY_MAX_ENCODED = 1800;
+  let checkCompleted = false;
 
   /* GoatCounter site code lives only on the script tag's data-goatcounter attribute. */
   function goatcounterEndpoint() {
@@ -495,7 +498,7 @@
     });
   }
 
-  function shareText() {
+  function shareText(compact) {
     const items = drainItems();
     const lines = [
       "Hello Stackline & Co., here are my check answers:",
@@ -507,10 +510,11 @@
       "5. What it has already cost: " + answerValue("q5"),
       "6. Who ends up doing it: " + answerValue("q6"),
       "7. Biggest worry: " + answerValue("q7"),
-      "8. How soon: " + answerValue("q8"),
-      "",
-      "Where I'm losing time and money:"
+      "8. How soon: " + answerValue("q8")
     ];
+    if (compact) return lines.join("\n");
+    lines.push("");
+    lines.push("Where I'm losing time and money:");
     if (items.length) {
       items.forEach(function (item) {
         lines.push("- " + item.task + ": " + item.rating);
@@ -522,6 +526,64 @@
     lines.push("Already cost you: " + answerValue("q5"));
     lines.push("Ratings are an estimate based on my answers.");
     return lines.join("\n");
+  }
+
+  function isWhatsAppHref(href) {
+    href = String(href || "");
+    return href.indexOf("https://wa.me/") === 0 || href.indexOf("https://api.whatsapp.com/") === 0;
+  }
+
+  function isEmailHref(href) {
+    href = String(href || "");
+    return href.indexOf("mailto:" + EMAIL_ADDRESS) === 0;
+  }
+
+  function whatsappUrl(message) {
+    return "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(message);
+  }
+
+  function emailUrl(message) {
+    var body = message;
+    var encoded = encodeURIComponent(body);
+    if (encoded.length > MAILTO_BODY_MAX_ENCODED) {
+      body = shareText(true);
+      encoded = encodeURIComponent(body);
+    }
+    return "mailto:" + EMAIL_ADDRESS + "?subject=" + encodeURIComponent("Business check answers") + "&body=" + encoded;
+  }
+
+  function allWhatsAppLinks() {
+    return Array.prototype.slice.call(document.querySelectorAll('a[href^="https://wa.me/"], a[href^="https://api.whatsapp.com/"]'));
+  }
+
+  function allEmailLinks() {
+    return Array.prototype.slice.call(document.querySelectorAll('a[href^="mailto:' + EMAIL_ADDRESS + '"]'));
+  }
+
+  function applyShareLinks() {
+    var message = shareText();
+    var wa = whatsappUrl(message);
+    var em = emailUrl(message);
+    allWhatsAppLinks().forEach(function (el) {
+      el.href = wa;
+    });
+    allEmailLinks().forEach(function (el) {
+      el.href = em;
+    });
+  }
+
+  function openShareUrl(url) {
+    try {
+      if (typeof window.__onShareNavigate === "function") {
+        window.__onShareNavigate(url);
+        return;
+      }
+    } catch (errHook) {}
+    try {
+      window.location.href = url;
+    } catch (err) {
+      try { window.open(url, "_blank"); } catch (err2) {}
+    }
   }
 
   function renderResult() {
@@ -555,9 +617,8 @@
     drainHours.textContent = "Hours a week: " + answerValue("q4");
     drainCost.textContent = "Already cost you: " + answerValue("q5");
 
-    const message = shareText();
-    waLink.href = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(message);
-    emailLink.href = "mailto:stacklineandco@gmail.com?subject=" + encodeURIComponent("Business check answers") + "&body=" + encodeURIComponent(message);
+    checkCompleted = true;
+    applyShareLinks();
 
     trackEvent("check-complete", "check-complete");
     items.forEach(function (item) {
@@ -597,12 +658,22 @@
     });
   });
 
-  waLink.addEventListener("click", function () {
-    trackEvent("whatsapp-tap", "whatsapp-tap");
-  });
-
-  emailLink.addEventListener("click", function () {
-    trackEvent("email-tap", "email-tap");
+  document.addEventListener("click", function (e) {
+    if (!checkCompleted) return;
+    var link = e.target && e.target.closest ? e.target.closest("a") : null;
+    if (!link) return;
+    var raw = link.getAttribute("href") || "";
+    var resolved = link.href || "";
+    var isWa = isWhatsAppHref(raw) || isWhatsAppHref(resolved);
+    var isEmail = isEmailHref(raw) || isEmailHref(resolved);
+    if (!isWa && !isEmail) return;
+    applyShareLinks();
+    var url = isWa ? whatsappUrl(shareText()) : emailUrl(shareText());
+    link.href = url;
+    if (isWa) trackEvent("whatsapp-tap", "whatsapp-tap");
+    else trackEvent("email-tap", "email-tap");
+    e.preventDefault();
+    openShareUrl(url);
   });
 
   backBtn.addEventListener("click", function () {
@@ -639,6 +710,10 @@
     OTHER: OTHER,
     drainItems: drainItems,
     shareText: shareText,
+    whatsappUrl: whatsappUrl,
+    emailUrl: emailUrl,
+    applyShareLinks: applyShareLinks,
+    isCheckCompleted: function () { return checkCompleted; },
     ratingFromScore: ratingFromScore,
     overallDrainScore: overallDrainScore,
     optionEventPath: optionEventPath,
