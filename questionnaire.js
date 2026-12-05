@@ -1,0 +1,474 @@
+(function () {
+  const OTHER = "Other";
+
+  const QUESTIONS = [
+    {
+      id: "q1",
+      text: "Be honest: how often do you end the day with work still waiting?",
+      multi: false,
+      options: ["Every day", "Most days", "Sometimes", "Rarely"]
+    },
+    {
+      id: "q2",
+      text: "Which tasks keep coming back, week after week, and pull you away from real work?",
+      multi: true,
+      allowOther: true,
+      options: [
+        "Drafting documents and letters",
+        "Filing and records",
+        "Data capture",
+        "Follow-ups and reminders",
+        "Invoicing and chasing payments",
+        "Scheduling",
+        "Reports",
+        "Renewals and compliance paperwork"
+      ]
+    },
+    {
+      id: "q3",
+      text: "Of those, which would you hand off tomorrow if you could?",
+      multi: true,
+      fromQ2: true
+    },
+    {
+      id: "q4",
+      text: "How many hours a week disappear into this work?",
+      multi: false,
+      options: ["Under 5", "5 to 10", "10 to 20", "More than 20", "I'd rather not count"]
+    },
+    {
+      id: "q5",
+      text: "What has it already cost you?",
+      multi: false,
+      allowOther: true,
+      options: [
+        "Overtime",
+        "An extra hire",
+        "Mistakes you had to fix",
+        "A missed deadline",
+        "A client kept waiting"
+      ]
+    },
+    {
+      id: "q6",
+      text: "When work piles up, who ends up doing it?",
+      multi: false,
+      options: ["Me", "My senior people", "Whoever is free", "It just doesn't get done"]
+    },
+    {
+      id: "q7",
+      text: "What worries you most if nothing changes?",
+      multi: false,
+      allowOther: true,
+      options: ["Burnout", "Losing clients", "Growing costs", "Falling behind competitors"]
+    },
+    {
+      id: "q8",
+      text: "How soon do you want this off your plate?",
+      multi: false,
+      options: ["Now", "Within a month", "Just exploring"]
+    }
+  ];
+
+  const RECAP_LABELS = [
+    "Still waiting",
+    "Recurring tasks",
+    "Would hand off",
+    "Hours a week",
+    "Already cost",
+    "Who does it",
+    "Biggest worry",
+    "How soon"
+  ];
+
+  const WHATSAPP_NUMBER = "26773860718";
+
+  const answers = {
+    q1: null,
+    q2: [],
+    q3: [],
+    q4: null,
+    q5: null,
+    q6: null,
+    q7: null,
+    q8: null
+  };
+
+  const otherText = { q2: "", q5: "", q7: "" };
+
+  let stepIndex = -1;
+  let advanceTimer = null;
+
+  const check = document.getElementById("check");
+  const site = document.getElementById("site");
+  const footer = document.querySelector(".site-footer");
+  const intro = document.getElementById("check-intro");
+  const stepEl = document.getElementById("check-step");
+  const resultEl = document.getElementById("check-result");
+  const progressLabel = document.getElementById("progress-label");
+  const progressFill = document.getElementById("progress-fill");
+  const questionTitle = document.getElementById("question-title");
+  const optionsEl = document.getElementById("options");
+  const nextBtn = document.getElementById("next-btn");
+  const backBtn = document.getElementById("back-btn");
+  const recapEl = document.getElementById("recap-list");
+  const waLink = document.getElementById("wa-send");
+
+  function showSite() {
+    if (advanceTimer) {
+      clearTimeout(advanceTimer);
+      advanceTimer = null;
+    }
+    check.hidden = true;
+    site.hidden = false;
+    if (footer) footer.hidden = false;
+    document.body.classList.add("has-site");
+    window.scrollTo(0, 0);
+    const heading = site.querySelector("h1");
+    if (heading) heading.focus({ preventScroll: true });
+  }
+
+  function currentQuestion() {
+    return QUESTIONS[stepIndex];
+  }
+
+  function otherValue(id) {
+    return (otherText[id] || "").trim();
+  }
+
+  function q2SelectionsForNext() {
+    return answers.q2
+      .map(function (item) {
+        if (item === OTHER) return otherValue("q2");
+        return item;
+      })
+      .filter(Boolean);
+  }
+
+  /* Other is never taken from the listed options; it is always appended last. */
+  function optionsFor(question) {
+    if (question.fromQ2) return q2SelectionsForNext();
+    const opts = (question.options || []).filter(function (option) {
+      return option !== OTHER;
+    });
+    if (question.allowOther) opts.push(OTHER);
+    return opts;
+  }
+
+  function isSelected(question, option) {
+    if (question.multi) return answers[question.id].includes(option);
+    return answers[question.id] === option;
+  }
+
+  function isOtherSelected(question) {
+    return !!(question.allowOther && isSelected(question, OTHER));
+  }
+
+  function syncQ3WithQ2(previousOther) {
+    const allowed = q2SelectionsForNext();
+    answers.q3 = answers.q3.map(function (item) {
+      if (previousOther && item === previousOther) return otherValue("q2");
+      return item;
+    }).filter(function (item) {
+      return allowed.indexOf(item) !== -1;
+    });
+  }
+
+  function setSingle(question, option) {
+    answers[question.id] = option;
+  }
+
+  function toggleMulti(question, option) {
+    const previousOther = otherValue(question.id);
+    const list = answers[question.id];
+    const i = list.indexOf(option);
+    if (i >= 0) list.splice(i, 1);
+    else list.push(option);
+    if (question.id === "q2") syncQ3WithQ2(previousOther);
+  }
+
+  function hasAnswer(question) {
+    if (question.multi) {
+      const list = answers[question.id];
+      if (!list.length) return false;
+      if (list.indexOf(OTHER) !== -1 && !otherValue(question.id)) return false;
+      if (question.id === "q2") return q2SelectionsForNext().length > 0;
+      return true;
+    }
+    if (answers[question.id] == null) return false;
+    if (answers[question.id] === OTHER) return !!otherValue(question.id);
+    return true;
+  }
+
+  function needsContinue(question) {
+    return question.multi || isOtherSelected(question);
+  }
+
+  function updateContinue(question) {
+    if (needsContinue(question)) {
+      nextBtn.hidden = false;
+      nextBtn.textContent = "Continue";
+      nextBtn.disabled = !hasAnswer(question);
+    } else {
+      nextBtn.hidden = true;
+    }
+  }
+
+  function renderIntro() {
+    intro.hidden = false;
+    stepEl.hidden = true;
+    resultEl.hidden = true;
+  }
+
+  function addOptionButton(question, option, li) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "opt";
+    btn.setAttribute("aria-pressed", isSelected(question, option) ? "true" : "false");
+    const mark = document.createElement("span");
+    mark.className = "opt-mark";
+    mark.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = option;
+    btn.appendChild(mark);
+    btn.appendChild(label);
+    btn.addEventListener("click", function () {
+      onPick(question, option, btn);
+    });
+    li.appendChild(btn);
+    return btn;
+  }
+
+  function addOtherField(question, li) {
+    const wrap = document.createElement("div");
+    wrap.className = "other-field";
+    wrap.hidden = !isOtherSelected(question);
+    const fieldId = "other-input-" + question.id;
+    const label = document.createElement("label");
+    label.className = "visually-hidden";
+    label.setAttribute("for", fieldId);
+    label.textContent = "Tell us in a few words";
+    const input = document.createElement("input");
+    input.id = fieldId;
+    input.type = "text";
+    input.maxLength = 80;
+    input.autocomplete = "off";
+    input.spellcheck = true;
+    input.placeholder = "Tell us in a few words";
+    input.value = otherText[question.id] || "";
+    input.addEventListener("input", function () {
+      const previousOther = otherValue(question.id);
+      otherText[question.id] = input.value;
+      if (question.id === "q2") syncQ3WithQ2(previousOther);
+      updateContinue(question);
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (hasAnswer(question)) goTo(stepIndex + 1);
+      }
+    });
+    wrap.appendChild(label);
+    wrap.appendChild(input);
+    li.appendChild(wrap);
+    return input;
+  }
+
+  function renderStep() {
+    const question = currentQuestion();
+    intro.hidden = true;
+    resultEl.hidden = true;
+    stepEl.hidden = false;
+
+    const n = stepIndex + 1;
+    progressLabel.textContent = "Question " + n + " of 8";
+    progressFill.style.width = (n / 8) * 100 + "%";
+    backBtn.hidden = false;
+    questionTitle.textContent = question.text;
+
+    const opts = optionsFor(question);
+    if (question.allowOther && (opts[opts.length - 1] !== OTHER || opts.indexOf(OTHER) !== opts.length - 1)) {
+      throw new Error("Other must be the last option");
+    }
+
+    optionsEl.classList.toggle("is-multi", question.multi);
+    optionsEl.innerHTML = "";
+
+    opts.forEach(function (option) {
+      const li = document.createElement("li");
+      if (option === OTHER) {
+        li.className = "opt-other";
+        addOptionButton(question, option, li);
+        addOtherField(question, li);
+      } else {
+        addOptionButton(question, option, li);
+      }
+      optionsEl.appendChild(li);
+    });
+
+    updateContinue(question);
+    questionTitle.focus({ preventScroll: true });
+  }
+
+  function onPick(question, option, btn) {
+    if (advanceTimer) {
+      clearTimeout(advanceTimer);
+      advanceTimer = null;
+    }
+
+    if (question.multi) {
+      toggleMulti(question, option);
+      btn.setAttribute("aria-pressed", isSelected(question, option) ? "true" : "false");
+      const field = optionsEl.querySelector(".other-field");
+      if (field) {
+        field.hidden = !isOtherSelected(question);
+        if (isOtherSelected(question) && option === OTHER) {
+          const input = field.querySelector("input");
+          if (input) input.focus();
+        }
+      }
+      updateContinue(question);
+      return;
+    }
+
+    setSingle(question, option);
+    optionsEl.querySelectorAll(".opt").forEach(function (el) {
+      el.setAttribute("aria-pressed", el === btn ? "true" : "false");
+    });
+    const field = optionsEl.querySelector(".other-field");
+    if (field) {
+      field.hidden = option !== OTHER;
+      if (option === OTHER) {
+        const input = field.querySelector("input");
+        if (input) input.focus();
+      }
+    }
+    updateContinue(question);
+    if (option === OTHER) return;
+    advanceTimer = setTimeout(function () {
+      advanceTimer = null;
+      goTo(stepIndex + 1);
+    }, 220);
+  }
+
+  function answerValue(id) {
+    const value = answers[id];
+    if (Array.isArray(value)) {
+      return value
+        .map(function (item) {
+          if (item === OTHER) return otherValue(id);
+          return item;
+        })
+        .filter(Boolean)
+        .join(", ");
+    }
+    if (value === OTHER) return otherValue(id) || "Other";
+    return value || "—";
+  }
+
+  function renderResult() {
+    intro.hidden = true;
+    stepEl.hidden = true;
+    resultEl.hidden = false;
+
+    recapEl.innerHTML = "";
+    QUESTIONS.forEach(function (question, i) {
+      const row = document.createElement("div");
+      row.className = "recap-row";
+      const dt = document.createElement("dt");
+      dt.textContent = RECAP_LABELS[i];
+      const dd = document.createElement("dd");
+      dd.textContent = answerValue(question.id);
+      row.appendChild(dt);
+      row.appendChild(dd);
+      recapEl.appendChild(row);
+    });
+
+    waLink.href = "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + encodeURIComponent(whatsAppText());
+    resultEl.querySelector("h2").focus({ preventScroll: true });
+  }
+
+  function whatsAppText() {
+    const lines = [
+      "Hello Stackline & Co., here are my check answers:",
+      "",
+      "1. How often work is still waiting: " + answerValue("q1"),
+      "2. Recurring tasks: " + answerValue("q2"),
+      "3. Would hand off: " + answerValue("q3"),
+      "4. Hours a week: " + answerValue("q4"),
+      "5. What it has already cost: " + answerValue("q5"),
+      "6. Who ends up doing it: " + answerValue("q6"),
+      "7. Biggest worry: " + answerValue("q7"),
+      "8. How soon: " + answerValue("q8")
+    ];
+    return lines.join("\n");
+  }
+
+  function goTo(index) {
+    if (advanceTimer) {
+      clearTimeout(advanceTimer);
+      advanceTimer = null;
+    }
+    stepIndex = index;
+    window.scrollTo(0, 0);
+    if (stepIndex < 0) renderIntro();
+    else if (stepIndex >= QUESTIONS.length) renderResult();
+    else renderStep();
+  }
+
+  document.getElementById("start-btn").addEventListener("click", function () {
+    goTo(0);
+  });
+
+  document.querySelectorAll("[data-skip]").forEach(function (el) {
+    el.addEventListener("click", function (e) {
+      e.preventDefault();
+      showSite();
+    });
+  });
+
+  backBtn.addEventListener("click", function () {
+    goTo(stepIndex - 1);
+  });
+
+  nextBtn.addEventListener("click", function () {
+    const question = currentQuestion();
+    if (!question || !hasAnswer(question)) return;
+    goTo(stepIndex + 1);
+  });
+
+  document.querySelectorAll(".site-nav a, a.brand").forEach(function (el) {
+    el.addEventListener("click", function (e) {
+      if (check.hidden) return;
+      const href = el.getAttribute("href");
+      if (!href || href.charAt(0) !== "#") return;
+      e.preventDefault();
+      showSite();
+      if (href !== "#top") {
+        const target = document.querySelector(href);
+        if (target) target.scrollIntoView();
+      }
+    });
+  });
+
+  window.__checkPreview = {
+    goTo: goTo,
+    showSite: showSite,
+    answers: answers,
+    otherText: otherText,
+    optionsFor: optionsFor,
+    QUESTIONS: QUESTIONS,
+    OTHER: OTHER,
+    fill: function (data) {
+      Object.keys(data).forEach(function (key) {
+        if (key === "otherText") {
+          Object.keys(data.otherText).forEach(function (id) {
+            otherText[id] = data.otherText[id];
+          });
+        } else {
+          answers[key] = data[key];
+        }
+      });
+    }
+  };
+})();
